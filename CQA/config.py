@@ -26,7 +26,7 @@ DATASETS_FOLDER_PATHS = {
 
 CONCEPT_SETS = {
   "root": "./data_concepts/",
-  "celeba": "./data_concepts/celeba/original_attributes.txt",
+  "celeba": "./data_concepts/celeba/handmade.txt",
   "shapes3d": "./data_concepts/shapes3d/shapes3d.txt",
   "cub": "./data_concepts/cub/cub.txt",
   "cub_short": "./data_concepts/cub/paper_cub_filtered.txt",
