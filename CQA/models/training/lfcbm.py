@@ -6,7 +6,8 @@ from torch.utils.data import DataLoader, TensorDataset
 from CQA.models.glm_saga.elasticnet import IndexedTensorDataset, glm_saga
 from tqdm import tqdm
 
-from CQA.utils.lfcbm_utils import cos_similarity_cubed_single, save_activations, get_save_names, get_targets_only
+from CQA.utils.lfcbm_utils import cos_similarity_cubed_single, get_target_model, save_activations, get_save_names, get_targets_only
+from CQA.utils.grad_loss import grad_decorrelation_loss
 from CQA.datasets import get_dataset
 from CQA.config import folder_naming_convention, ACTIVATIONS_PATH, LABELS
 
@@ -35,7 +36,7 @@ def train(args):
         concepts = f.read().split("\n")
 
     concepts_dict = {'raw_concepts': concepts, 'raw_dim': len(concepts)}
-    classes = LABELS[args.dataset]
+    classes = LABELS[args.dataset.split('_')[0]]
     logger.debug(f"Classes: {classes}")
     logger.debug(f"Concepts: {concepts_dict}")
 
@@ -120,7 +121,23 @@ def train(args):
     proj_layer = torch.nn.Linear(in_features=target_features.shape[1], out_features=len(concepts),
                                  bias=False).to(args.device)
     opt = torch.optim.Adam(proj_layer.parameters(), lr=1e-3)
-    
+    # include overlap loss to projection layer training
+    if args.grad_lambda > 0:
+        backbone, preprocess = get_target_model(args.backbone, args.device)
+        if args.backbone.startswith("clip_"):
+            backbone.args[0].eval()
+            backbone.args[0].requires_grad_(False)
+        else:
+            backbone = torch.nn.Sequential(*list(backbone.children())[:-1])
+            backbone.eval()
+            backbone.requires_grad_(False)
+        train = get_dataset(ds_name=args.dataset, split="train", transform=preprocess)
+        val = get_dataset(ds_name=args.dataset, split="val", transform=preprocess)
+        grad_train_loader = torch.utils.data.DataLoader(train, batch_size=args.grad_batch_size, shuffle=True)
+        grad_val_loader = torch.utils.data.DataLoader(val, batch_size=args.grad_batch_size, shuffle=False)
+        grad_train_iter = iter(grad_train_loader)
+        grad_val_iter = iter(grad_val_loader)
+
     indices = [ind for ind in range(len(target_features))]
     
     best_val_loss = float("inf")
@@ -133,6 +150,21 @@ def train(args):
         loss = -similarity_fn(clip_features[batch].to(args.device).detach(), outs)
         
         loss = torch.mean(loss)
+        if args.grad_lambda > 0:
+            try:
+                grad_imgs, _, _ = next(grad_train_iter)
+            except StopIteration:
+                grad_train_iter = iter(grad_train_loader)
+                grad_imgs, _, _ = next(grad_train_iter)
+            grad_loss = grad_decorrelation_loss(
+                images=grad_imgs.to(args.device),
+                backbone=backbone,
+                proj_layer=proj_layer,
+                grad_lambda=args.grad_lambda,
+                num_concepts_sample=args.grad_num_concepts,
+                positive_only=not args.grad_allow_negative
+            )
+            loss = loss + grad_loss
         loss.backward()
         opt.step()
         if i%50==0 or i==args.proj_steps-1:
@@ -140,6 +172,22 @@ def train(args):
                 val_output = proj_layer(val_target_features.to(args.device).detach())
                 val_loss = -similarity_fn(val_clip_features.to(args.device).detach(), val_output)
                 val_loss = torch.mean(val_loss)
+            if args.grad_lambda > 0:
+                try:
+                    val_grad_imgs, _, _ = next(grad_val_iter)
+                except StopIteration:
+                    grad_val_iter = iter(grad_val_loader)
+                    val_grad_imgs, _, _ = next(grad_val_iter)
+                val_grad_loss = grad_decorrelation_loss(
+                    images=val_grad_imgs.to(args.device),
+                    backbone=backbone,
+                    proj_layer=proj_layer,
+                    grad_lambda=args.grad_lambda,
+                    num_concepts_sample=args.grad_num_concepts,
+                    positive_only=not args.grad_allow_negative,
+                    create_graph=False
+                ).detach()
+                val_loss = val_loss + val_grad_loss
             if i==0:
                 best_val_loss = val_loss
                 best_step = i

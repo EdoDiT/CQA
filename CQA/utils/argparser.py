@@ -41,6 +41,10 @@ def parse_lfcbm_args(parser, args):
   parser.add_argument("-proj_steps", type=int, default=1000, help="how many steps to train the projection layer for")
   parser.add_argument("-interpretability_cutoff", type=float, default=0.45, help="concepts with smaller similarity to target concept will be deleted")
   parser.add_argument("-print", action='store_true', help="Print all concepts being deleted in this stage")
+  parser.add_argument("-grad_lambda", type=float, default=0.0, help="Weight multiplying the gradient overlap loss")
+  parser.add_argument("-grad_batch_size", type=int, default=32, help="Batch size used when computing gradient overlap loss")
+  parser.add_argument("-grad_allow_negative", action='store_true', help="Whether to allow negative gradients when computing gradient overlap loss")
+  parser.add_argument("-grad_num_concepts", type=int, default=8, help="Number of concepts to consider when computing gradient overlap loss")
   parse_glm_args(parser, args)
   parse_clip_args(parser,args)
   return parser

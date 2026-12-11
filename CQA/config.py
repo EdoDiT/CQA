@@ -1,44 +1,45 @@
-SAVED_MODELS_FOLDER = {  
-  "vlgcbm":"/leonardo_scratch/fast/IscrC_ARGO/results/CBMs",
-  "lfcbm":"/leonardo_scratch/fast/IscrC_ARGO/results/CBMs",
-  "labo":"/leonardo_scratch/fast/IscrC_ARGO/results/CBMs",
-  "resnetcbm":"/leonardo_scratch/fast/IscrC_ARGO/results/CBMs",
-  "oracle":"/leonardo_scratch/fast/IscrC_ARGO/results/CBMs",
-  "argo":"/leonardo_scratch/fast/IscrC_ARGO/results/CBMs"
-  #"lfcbm":"./models/LFC/saved_models/",
+import os
+
+RESULTS_DIR = os.environ.get("CQA_RESULTS_DIR", "./saved_models")
+DATA_DIR = os.environ.get("CQA_DATA_DIR", "./data")
+
+SAVED_MODELS_FOLDER = {
+  "vlgcbm": RESULTS_DIR,
+  "lfcbm": RESULTS_DIR,
+  "labo": RESULTS_DIR,
+  "resnetcbm": RESULTS_DIR,
+  "oracle": RESULTS_DIR,
+  "argo": RESULTS_DIR,
 }
 
 ACTIVATIONS_PATH = {
-  "shared":"./data/activations/",
-    #"shared":"/mnt/cimec-storage6/shared/assembly/data/activations/",   # Share the activations between models and runs to save space
-    "default":"",                     # Save the activation in each of the model folders
+  "shared": os.path.join(DATA_DIR, "activations") + "/",
+  "default": "",  # Save the activation in each of the model folders
 }
 
 DATASETS_FOLDER_PATHS = {
-  "celeba":"/leonardo/home/userexternal/ndebole0/data/celeba_manual_download" ,
-  "shapes3d":"/leonardo/home/userexternal/ndebole0/data/shapes3d" ,
-  #"cifar10":"/mnt/cimec-storage6/shared/cv_datasets/cifar10",
-  "cub":"/leonardo/home/userexternal/ndebole0/data/cub",
-  "dermamnist":'/leonardo/home/userexternal/ndebole0/data/dermamnist',
+  "celeba": os.path.join(DATA_DIR, "celeba"),
+  "shapes3d": os.path.join(DATA_DIR, "shapes3d"),
+  "cub": os.path.join(DATA_DIR, "cub"),
+  "dermamnist": os.path.join(DATA_DIR, "dermamnist"),
 }
 
 CONCEPT_SETS = {
-  "root":"./data_concepts/",
-  "celeba":"/leonardo_scratch/fast/IscrC_ARGO/concepts/celeba/concepts.txt",
-  "shapes3d":"/leonardo_scratch/fast/IscrC_ARGO/concepts/shapes3d/concepts.txt",
-  #"cifar10": "/leonardo_scratch/fast/IscrC_ARGO/concepts/celeba/concepts.txt",
-  "cub":"/leonardo_scratch/fast/IscrC_ARGO/concepts/cub/concepts.txt",
-  "cub_short":"/leonardo_scratch/fast/IscrC_ARGO/concepts/cub/short.txt",
-  "dermamnist":"/leonardo_scratch/fast/IscrC_ARGO/concepts/dermamnist/concepts.txt",
+  "root": "./data_concepts/",
+  "celeba": "./data_concepts/celeba/original_attributes.txt",
+  "shapes3d": "./data_concepts/shapes3d/shapes3d.txt",
+  "cub": "./data_concepts/cub/cub.txt",
+  "cub_short": "./data_concepts/cub/paper_cub_filtered.txt",
+  "dermamnist": "./data_concepts/dermamnist/concepts.txt",
 }
 
-LLM_GENERATED_ANNOTATIONS = "./data/llava-phi3_annotations"
-DINO_GENERATED_ANNOTATIONS = "./data/VLG_annotations/new_anno"
+LLM_GENERATED_ANNOTATIONS = os.path.join(DATA_DIR, "llava-phi3_annotations")
+DINO_GENERATED_ANNOTATIONS = os.path.join(DATA_DIR, "VLG_annotations/new_anno")
 
 CLASSES = {
-  'cub':'./data/concepts/cub/classes.txt',
-  'celeba': './data/concepts/celeba/classes.txt',
-  'shapes3d': './data/concepts/shapes3d/classes.txt',
+  'cub': './data_concepts/cub/classes.txt',
+  'celeba': './data_concepts/celeba/classes.txt',
+  'shapes3d': './data_concepts/shapes3d/classes.txt',
 }
 
 LABELS = {
