@@ -101,6 +101,14 @@ class CelebAOriginal(torchvision.datasets.CelebA):
         self.concepts.remove(self.label)
         #print(f"Removed label {self.label} from concepts")
 
+    def _check_integrity(self) -> bool:
+        base = os.path.join(self.root, self.base_folder)
+        return (
+            os.path.isdir(os.path.join(base, "img_align_celeba"))
+            and os.path.exists(os.path.join(base, "list_attr_celeba.txt"))
+            and os.path.exists(os.path.join(base, "list_eval_partition.txt"))
+        )
+
     def __getitem__(self, index: int):
         x, y = super().__getitem__(index)
         concepts = y[self.concepts]
