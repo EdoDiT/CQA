@@ -41,10 +41,11 @@ class BaseModel():
       transform = self.get_transform(split=split)
       dataset_name = self.args.dataset
       data = GenericDataset(dataset_name, split = split, transform = transform)
+      num_workers = getattr(self.args, 'num_workers', 2)
       if split == 'train':
-        return DataLoader(data, batch_size = self.args.batch_size, shuffle = True)
+        return DataLoader(data, batch_size = self.args.batch_size, shuffle = True, num_workers = num_workers, pin_memory = True)
       else:
-        return DataLoader(data, batch_size = self.args.batch_size, shuffle = False)
+        return DataLoader(data, batch_size = self.args.batch_size, shuffle = False, num_workers = num_workers, pin_memory = True)
         
     def check_integrity(self):
       # Check if the variable exists

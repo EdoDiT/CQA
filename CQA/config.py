@@ -51,10 +51,19 @@ LABELS = {
 }
 
 def folder_naming_convention(args):
-  ''' Naming convention for the saved model
-  Available flags:
-  '''
-  return f"{args.model}_{args.dataset}_{args.date}_{args.time}_SEED={args.seed}"
+  ''' Descriptive naming convention for saved model folders '''
+  bb = getattr(args, 'backbone', '').replace('/', '')
+  if args.model == 'lfcbm':
+    lam = getattr(args, 'grad_lambda', 0.0) or 0.0
+    steps = getattr(args, 'proj_steps', 1000)
+    variant = f"grad{lam:g}" if lam > 0 else "vanilla"
+    prefix = f"lfcbm_{variant}_{bb}_steps{steps}"
+  elif args.model == 'resnetcbm':
+    ep = getattr(args, 'n_epochs', 20)
+    prefix = f"regular_cbm_{bb}_ep{ep}"
+  else:
+    prefix = args.model
+  return f"{prefix}_{args.dataset}_{args.date}_{args.time}_SEED={args.seed}"
 
 METRICS = ['label_accuracy', 'label_f1','disentanglement', 'concept_accuracy', 'avg_concept_accuracy', 'avg_concept_f1', 'ois', 'leakage',
            'avg_concept_auc','concept_auc']

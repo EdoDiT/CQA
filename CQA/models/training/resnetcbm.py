@@ -44,12 +44,12 @@ def train(args):
                                      #std=[0.229, 0.224, 0.225])
     
     #sampler = torch.utils.data.BatchSampler(ImbalancedDatasetSampler(data,fr), batch_size=512, drop_last=True)
-    train_loader = torch.utils.data.DataLoader(data, batch_size=args.batch_size, shuffle=True, pin_memory=True)
+    train_loader = torch.utils.data.DataLoader(data, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True)
     val_transform = model_class.get_transform(split = 'val')
     val_data = GenericDataset(args.dataset, split='val', transform=val_transform)
     #val_data = get_dataset(args.dataset, split='val', transform=val_transform)
     args.val_transform = str(val_transform)
-    val_loader = torch.utils.data.DataLoader(val_data, batch_size=args.batch_size, shuffle=False)
+    val_loader = torch.utils.data.DataLoader(val_data, batch_size=args.batch_size, shuffle=False, num_workers=2, pin_memory=True)
     loss_fn = torch.nn.BCEWithLogitsLoss(reduction='none')
 
     loss_s = []
@@ -97,21 +97,14 @@ def train(args):
         
         if e % args.val_interval == 0:
             val_loss = []
-            for batch in tqdm(val_loader, desc=f'Validation {e}'):
-                imgs, concepts, labels = batch
-                # Show the first image
-                #plt.imshow(imgs[0].permute(1, 2, 0))
-                #plt.show()
-                imgs = imgs.to('cuda')
-                concepts = concepts.to(device='cuda', dtype=torch.float32)
-                # Outputs need to be pre-sigmoid
-                outputs = train_model.backbone(imgs)
-                #outputs = torch.nn.functional.sigmoid(outputs)
-                #print(outputs)
-                #print(concepts)
-                optimizer.zero_grad()
-                loss = loss_fn_m(outputs, concepts)
-                val_loss.append(loss.item())
+            with torch.no_grad():
+                for batch in tqdm(val_loader, desc=f'Validation {e}'):
+                    imgs, concepts, labels = batch
+                    imgs = imgs.to('cuda')
+                    concepts = concepts.to(device='cuda', dtype=torch.float32)
+                    outputs = train_model.backbone(imgs)
+                    loss = loss_fn_m(outputs, concepts)
+                    val_loss.append(loss.item())
             val_loss = np.mean(val_loss)
         
             if val_loss < best_loss:

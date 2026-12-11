@@ -1,6 +1,20 @@
+from contextlib import nullcontext
 from typing import Callable, Optional, Sequence
 import torch
 import torch.nn as nn
+
+try:
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+    def _math_sdpa_context():
+        return sdpa_kernel([SDPBackend.MATH])
+except ImportError:
+    def _math_sdpa_context():
+        if torch.cuda.is_available() and hasattr(torch.backends.cuda, "sdp_kernel"):
+            return torch.backends.cuda.sdp_kernel(
+                enable_flash=False, enable_math=True, enable_mem_efficient=False
+            )
+        return nullcontext()
 
 
 def compute_input_gradients(
@@ -24,17 +38,21 @@ def compute_input_gradients(
         where S = len(concept_indices).
     """
     grad_images = images.detach().requires_grad_(True) # [B, C, H, W]
-    features = backbone(grad_images) # [B, D] if clip, [B, D, 1, 1] if convnet
-    concept_activations_scores = proj_layer(features.flatten(1)) # [B, K]
-    grad_concept_maps = []
-    for k in concept_indices:
-        grad_k_concept_map = torch.autograd.grad(
-            outputs=concept_activations_scores[:, k].sum(), # [B, K] -> scalar
-            inputs=grad_images,
-            create_graph=create_graph,
-            retain_graph=True
-        )[0] # [B, C, H, W]
-        grad_concept_maps.append(grad_k_concept_map)
+    # Force math SDPA kernel so double-backward (create_graph=True) works through
+    # CLIP's AttentionPool2d / MultiheadAttention (fused efficient/flash kernels lack 2nd derivatives).
+    with _math_sdpa_context():
+        features = backbone(grad_images) # [B, D] if clip, [B, D, 1, 1] if convnet
+        concept_activations_scores = proj_layer(features.flatten(1)) # [B, K]
+        grad_concept_maps = []
+        last_idx = len(concept_indices) - 1
+        for idx, k in enumerate(concept_indices):
+            grad_k_concept_map = torch.autograd.grad(
+                outputs=concept_activations_scores[:, k].sum(), # [B, K] -> scalar
+                inputs=grad_images,
+                create_graph=create_graph,
+                retain_graph=create_graph or (idx < last_idx),
+            )[0] # [B, C, H, W]
+            grad_concept_maps.append(grad_k_concept_map)
 
     return torch.stack(grad_concept_maps, dim=1)
 

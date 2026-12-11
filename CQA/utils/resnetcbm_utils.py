@@ -24,19 +24,17 @@ def get_activations_and_targets(model_class,dataset_name,split,args):
     gt_concetps = []
     model = model_class.model
     model.eval().to(args.device)
-    for i in tqdm(range(len(data)), desc='Running model'):
-        img, c, label = data[i]
-        label = label.long()
-        img = img.to(args.device)
-        with torch.no_grad():
-            output = model(img.unsqueeze(0))
-        targets.append(label.cpu())
-        concepts.append(output['concepts'].cpu())
-        gt_concetps.append(c.cpu())
+    loader = torch.utils.data.DataLoader(data, batch_size=args.batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    with torch.no_grad():
+        for imgs, c, labels in tqdm(loader, desc='Running model'):
+            output = model(imgs.to(args.device))
+            targets.append(labels.long().cpu())
+            concepts.append(output['concepts'].cpu())
+            gt_concetps.append(c.cpu())
     
-    targets = torch.stack(targets, dim=0)
+    targets = torch.cat(targets, dim=0)
     concepts = torch.cat(concepts, dim=0)
-    gt_concetps = torch.stack(gt_concetps, dim=0)
+    gt_concetps = torch.cat(gt_concetps, dim=0)
     logger.debug(f"Targets shape: {targets.shape}, Concepts shape: {concepts.shape}, GT Concepts shape: {gt_concetps.shape}")
 
     return {'concepts':concepts,'targets':targets,'gt_concepts':gt_concetps, 'n_examples':n_examples}

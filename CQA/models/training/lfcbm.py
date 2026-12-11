@@ -133,8 +133,8 @@ def train(args):
             backbone.requires_grad_(False)
         train = get_dataset(ds_name=args.dataset, split="train", transform=preprocess)
         val = get_dataset(ds_name=args.dataset, split="val", transform=preprocess)
-        grad_train_loader = torch.utils.data.DataLoader(train, batch_size=args.grad_batch_size, shuffle=True)
-        grad_val_loader = torch.utils.data.DataLoader(val, batch_size=args.grad_batch_size, shuffle=False)
+        grad_train_loader = torch.utils.data.DataLoader(train, batch_size=args.grad_batch_size, shuffle=True, num_workers=2, pin_memory=True)
+        grad_val_loader = torch.utils.data.DataLoader(val, batch_size=args.grad_batch_size, shuffle=False, num_workers=2, pin_memory=True)
         grad_train_iter = iter(grad_train_loader)
         grad_val_iter = iter(grad_val_loader)
 
