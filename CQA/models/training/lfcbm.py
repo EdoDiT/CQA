@@ -134,9 +134,9 @@ def train(args):
         train = get_dataset(ds_name=args.dataset, split="train", transform=preprocess)
         val = get_dataset(ds_name=args.dataset, split="val", transform=preprocess)
         grad_train_loader = torch.utils.data.DataLoader(train, batch_size=args.grad_batch_size, shuffle=True, num_workers=2, pin_memory=True)
-        grad_val_loader = torch.utils.data.DataLoader(val, batch_size=args.grad_batch_size, shuffle=False, num_workers=2, pin_memory=True)
+        val_subset = torch.utils.data.Subset(val, range(min(64, len(val))))
+        grad_val_loader = torch.utils.data.DataLoader(val_subset, batch_size=args.grad_batch_size, shuffle=False, num_workers=2, pin_memory=True)
         grad_train_iter = iter(grad_train_loader)
-        grad_val_iter = iter(grad_val_loader)
 
     indices = [ind for ind in range(len(target_features))]
     
@@ -173,21 +173,20 @@ def train(args):
                 val_loss = -similarity_fn(val_clip_features.to(args.device).detach(), val_output)
                 val_loss = torch.mean(val_loss)
             if args.grad_lambda > 0:
-                try:
-                    val_grad_imgs, _, _ = next(grad_val_iter)
-                except StopIteration:
-                    grad_val_iter = iter(grad_val_loader)
-                    val_grad_imgs, _, _ = next(grad_val_iter)
-                val_grad_loss = grad_decorrelation_loss(
-                    images=val_grad_imgs.to(args.device),
-                    backbone=backbone,
-                    proj_layer=proj_layer,
-                    grad_lambda=args.grad_lambda,
-                    num_concepts_sample=args.grad_num_concepts,
-                    positive_only=not args.grad_allow_negative,
-                    create_graph=False
-                ).detach()
-                val_loss = val_loss + val_grad_loss
+                val_grad_losses = []
+                for val_grad_imgs, _, _ in grad_val_loader:
+                    val_grad_losses.append(
+                        grad_decorrelation_loss(
+                            images=val_grad_imgs.to(args.device),
+                            backbone=backbone,
+                            proj_layer=proj_layer,
+                            grad_lambda=args.grad_lambda,
+                            num_concepts_sample=None,
+                            positive_only=not args.grad_allow_negative,
+                            create_graph=False
+                        ).detach()
+                    )
+                val_loss = val_loss + torch.stack(val_grad_losses).mean()
             if i==0:
                 best_val_loss = val_loss
                 best_step = i
