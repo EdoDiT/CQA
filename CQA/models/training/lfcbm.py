@@ -1,4 +1,5 @@
 import os
+import json
 from loguru import logger
 import torch
 import random
@@ -143,6 +144,12 @@ def train(args):
     best_val_loss = float("inf")
     best_step = 0
     best_weights = None
+    proj_history = {
+        "grad_lambda": float(args.grad_lambda),
+        "train_steps": [], "train_total_loss": [], "train_sim_loss": [], "train_grad_loss": [], "train_grad_overlap": [],
+        "val_steps": [], "val_total_loss": [], "val_sim_loss": [], "val_grad_loss": [], "val_grad_overlap": [],
+        "best_step": 0,
+    }
     proj_batch_size = min(args.proj_batch_size, len(target_features))
     for i in tqdm(range(args.proj_steps), desc="Projection Layer Training"):
         batch = torch.LongTensor(random.sample(indices, k=proj_batch_size))
@@ -150,6 +157,8 @@ def train(args):
         loss = -similarity_fn(clip_features[batch].to(args.device).detach(), outs)
         
         loss = torch.mean(loss)
+        train_sim_val = float(loss.item())
+        train_grad_val = 0.0
         if args.grad_lambda > 0:
             try:
                 grad_imgs, _, _ = next(grad_train_iter)
@@ -165,6 +174,12 @@ def train(args):
                 positive_only=not args.grad_allow_negative
             )
             loss = loss + grad_loss
+            train_grad_val = float(grad_loss.item())
+        proj_history["train_steps"].append(int(i))
+        proj_history["train_total_loss"].append(float(loss.item()))
+        proj_history["train_sim_loss"].append(train_sim_val)
+        proj_history["train_grad_loss"].append(train_grad_val)
+        proj_history["train_grad_overlap"].append(train_grad_val / float(args.grad_lambda) if args.grad_lambda > 0 else 0.0)
         loss.backward()
         opt.step()
         if i%50==0 or i==args.proj_steps-1:
@@ -172,6 +187,8 @@ def train(args):
                 val_output = proj_layer(val_target_features.to(args.device).detach())
                 val_loss = -similarity_fn(val_clip_features.to(args.device).detach(), val_output)
                 val_loss = torch.mean(val_loss)
+            val_sim_val = float(val_loss.item())
+            val_grad_val = 0.0
             if args.grad_lambda > 0:
                 val_grad_losses = []
                 for val_grad_imgs, _, _ in grad_val_loader:
@@ -187,6 +204,17 @@ def train(args):
                         ).detach()
                     )
                 val_loss = val_loss + torch.stack(val_grad_losses).mean()
+                val_grad_val = float(val_loss.item()) - val_sim_val
+            val_ov_val = val_grad_val / float(args.grad_lambda) if args.grad_lambda > 0 else 0.0
+            proj_history["val_steps"].append(int(i))
+            proj_history["val_total_loss"].append(float(val_loss.item()))
+            proj_history["val_sim_loss"].append(val_sim_val)
+            proj_history["val_grad_loss"].append(val_grad_val)
+            proj_history["val_grad_overlap"].append(val_ov_val)
+            logger.info(
+                f"Step {i:4d} | train: total={loss.item():.4f} (sim={train_sim_val:.4f}, grad={train_grad_val:.4f}) "
+                f"| val: total={val_loss.item():.4f} (sim={val_sim_val:.4f}, grad={val_grad_val:.4f}, overlap={val_ov_val:.4f})"
+            )
             if i==0:
                 best_val_loss = val_loss
                 best_step = i
@@ -205,6 +233,10 @@ def train(args):
         #    break
     proj_layer.load_state_dict({"weight":best_weights})
     logger.debug("Best step:{}, Avg val similarity:{:.4f}".format(best_step, -best_val_loss.cpu()))
+    proj_history["best_step"] = int(best_step)
+    logger.info(f"Projection finished -> Best step: {best_step} | Best val total loss: {best_val_loss.item():.4f}")
+    with open(os.path.join(save_name, "proj_history.json"), "w") as f:
+        json.dump(proj_history, f, indent=2)
     
     #delete concepts that are not interpretable
     with torch.no_grad():
