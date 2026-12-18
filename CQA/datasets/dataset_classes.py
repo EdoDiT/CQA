@@ -238,16 +238,17 @@ class SHAPES3DOriginal(torch.utils.data.Dataset):
 class SHAPES3D_Custom(Subset):
     name = "shapes3d"
     def __init__(self, root='./data/shapes3d', split='train', transform = None, args=None):
+        orig = SHAPES3DOriginal(root=root,split=split,transform=transform,args=args)
         # Check if a custom dataset partition is available
         if split == 'train':
-            indexes = range(48000)
+            indexes = range(min(24000, len(orig)))
         elif split == 'val' or split == 'valid':
-            indexes = range(5000)
+            indexes = range(min(5000, len(orig)))
         elif split == 'test':
-            indexes = range(30000)
+            indexes = range(min(15000, len(orig)))
         else:
             raise NotImplementedError
-        super().__init__(SHAPES3DOriginal(root=root,split=split,transform=transform,args=args),indexes)
+        super().__init__(orig, indexes)
 
 class SHAPES3DMini(Subset):
     name = "shapes3d_mini"
