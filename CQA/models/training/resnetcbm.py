@@ -71,7 +71,7 @@ def train(args):
         #loss_s.append(torch.nn.BCEWithLogitsLoss(pos_weight=torch.FloatTensor(pos_weights).cuda()))
         loss_fn = torch.nn.BCEWithLogitsLoss(pos_weight=torch.FloatTensor(pos_weights).cuda())
     loss_fn_m = torch.nn.BCEWithLogitsLoss(reduction='mean')
-    optimizer = torch.optim.Adam(train_model.parameters(), lr=0.0001)
+    optimizer = torch.optim.Adam(train_model.parameters(), lr=args.lr)
     best_loss = 1000000
     patience = 0
     grad_lambda = float(getattr(args, 'grad_lambda', 0.0) or 0.0)
