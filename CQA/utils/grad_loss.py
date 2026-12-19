@@ -20,18 +20,25 @@ except ImportError:
 def compute_input_gradients(
     images: torch.Tensor,
     backbone: Callable[[torch.Tensor], torch.Tensor],
-    proj_layer: nn.Module,
-    concept_indices: Sequence[int],
+    proj_layer: Optional[nn.Module] = None,
+    concept_indices: Optional[Sequence[int]] = None,
     create_graph: bool = True,
+    num_concepts_sample: Optional[int] = None,
 ) -> torch.Tensor:
     """Compute input gradients d(c_k(x)) / dx for selected concepts.
         B: batch size, C: num channels, H: height, W: width, D: feature dim, K: num concepts, S: num selected concepts.
     Args:
         images: Batch of preprocessed input images, shape (B, C, H, W).
-        backbone: Frozen feature extractor mapping (B, C, H, W) -> (B, D).
-        proj_layer: Trainable concept projection layer mapping (B, D) -> (B, K).
+        backbone: Feature extractor mapping (B, C, H, W) -> (B, D) when proj_layer
+            is provided, or end-to-end concept model mapping (B, C, H, W) -> (B, K)
+            when proj_layer is None.
+        proj_layer: Optional concept projection layer mapping (B, D) -> (B, K).
+            If None, backbone outputs are treated directly as concept scores.
         concept_indices: Concept indices k to compute gradients for (length S).
-        create_graph: Keep autograd graph so loss.backward() updates proj_layer.
+            If None, sampled using num_concepts_sample (or all K concepts).
+        create_graph: Keep autograd graph so loss.backward() updates trainable params.
+        num_concepts_sample: Number of concepts to randomly sample when
+            concept_indices is None.
 
     Returns:
         Tensor of input gradients with shape (B, S, C, H, W),
@@ -41,8 +48,16 @@ def compute_input_gradients(
     # Force math SDPA kernel so double-backward (create_graph=True) works through
     # CLIP's AttentionPool2d / MultiheadAttention (fused efficient/flash kernels lack 2nd derivatives).
     with _math_sdpa_context():
-        features = backbone(grad_images) # [B, D] if clip, [B, D, 1, 1] if convnet
-        concept_activations_scores = proj_layer(features.flatten(1)) # [B, K]
+        features = backbone(grad_images).flatten(1) # [B, D] if split, [B, K] if end-to-end
+        concept_activations_scores = (
+            proj_layer(features) if proj_layer is not None else features
+        ) # [B, K]
+        if concept_indices is None:
+            total_concepts = concept_activations_scores.shape[1]
+            if num_concepts_sample is None or num_concepts_sample >= total_concepts:
+                concept_indices = list(range(total_concepts))
+            else:
+                concept_indices = torch.randperm(total_concepts)[:num_concepts_sample].tolist()
         grad_concept_maps = []
         last_idx = len(concept_indices) - 1
         for idx, k in enumerate(concept_indices):
@@ -73,6 +88,8 @@ def compute_gradient_overlap(
     Returns:
         Scalar tensor: mean overlap across the batch and all concept pairs (k < l).
     """
+    if grads.shape[1] < 2:
+        return torch.tensor(0.0, device=grads.device)
     if positive_only:
         grads = torch.relu(grads)
     grads = grads.flatten(2)  # (B, S, C, H, W) -> (B, S, C*H*W)
@@ -87,8 +104,8 @@ def compute_gradient_overlap(
 def grad_decorrelation_loss(
     images: torch.Tensor,
     backbone: Callable[[torch.Tensor], torch.Tensor],
-    proj_layer: nn.Module,
-    grad_lambda: float,
+    proj_layer: Optional[nn.Module] = None,
+    grad_lambda: float = 0.0,
     num_concepts_sample: Optional[int] = None,
     positive_only: bool = True,
     eps: float = 1e-8,
@@ -100,13 +117,17 @@ def grad_decorrelation_loss(
 
     Args:
         images: Batch of preprocessed input images, shape (B, C, H, W).
-        backbone: Frozen feature extractor mapping (B, C, H, W) -> (B, D).
-        proj_layer: Trainable concept projection layer mapping (B, D) -> (B, K).
+        backbone: Feature extractor mapping (B, C, H, W) -> (B, D) when proj_layer
+            is provided, or end-to-end concept model mapping (B, C, H, W) -> (B, K)
+            when proj_layer is None.
+        proj_layer: Optional concept projection layer mapping (B, D) -> (B, K).
+            If None, backbone outputs are treated directly as concept scores.
         grad_lambda: Weight multiplying the gradient overlap loss.
         num_concepts_sample: Number of concepts to randomly sample per batch
             (None = use all K concepts).
         positive_only: Passed to compute_gradient_overlap.
         eps: Passed to compute_gradient_overlap.
+        create_graph: Keep autograd graph so loss.backward() updates trainable params.
 
     Returns:
         Scalar tensor: grad_lambda * overlap (or 0.0 on images.device if disabled).
@@ -115,16 +136,20 @@ def grad_decorrelation_loss(
     if grad_lambda <= 0:
         return torch.tensor(0.0, device=images.device)
     # If specified, only compute gradients for a random subset of concepts (to save memory)
-    if num_concepts_sample is None:
-        concept_indices = list(range(proj_layer.out_features))
-    else:
-        concept_indices = torch.randperm(proj_layer.out_features)[:num_concepts_sample].tolist()
+    concept_indices = None
+    if proj_layer is not None:
+        total_concepts = proj_layer.out_features
+        if num_concepts_sample is None or num_concepts_sample >= total_concepts:
+            concept_indices = list(range(total_concepts))
+        else:
+            concept_indices = torch.randperm(total_concepts)[:num_concepts_sample].tolist()
     grads = compute_input_gradients(
         images=images,
         backbone=backbone,
         proj_layer=proj_layer,
         concept_indices=concept_indices,
-        create_graph=create_graph
+        create_graph=create_graph,
+        num_concepts_sample=num_concepts_sample,
     )
     overlap = compute_gradient_overlap(
         grads=grads,

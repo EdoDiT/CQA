@@ -59,8 +59,9 @@ def folder_naming_convention(args):
     variant = f"grad{lam:g}" if lam > 0 else "vanilla"
     prefix = f"lfcbm_{variant}_{bb}_steps{steps}"
   elif args.model == 'resnetcbm':
+    lam = getattr(args, 'grad_lambda', 0.0) or 0.0
     ep = getattr(args, 'n_epochs', 20)
-    prefix = f"regular_cbm_{bb}_ep{ep}"
+    prefix = f"regular_cbm_grad{lam:g}_{bb}_ep{ep}" if lam > 0 else f"regular_cbm_{bb}_ep{ep}"
   else:
     prefix = args.model
   return f"{prefix}_{args.dataset}_{args.date}_{args.time}_SEED={args.seed}"

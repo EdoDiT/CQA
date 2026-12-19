@@ -1,3 +1,4 @@
+import json
 import numpy as np
 import torch
 from tqdm import tqdm
@@ -8,6 +9,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from CQA.models.glm_saga.elasticnet import IndexedTensorDataset, IndexedDataset, glm_saga
 from CQA.utils.utils import log_train
 from CQA.utils.lfcbm_utils import get_targets_only
+from CQA.utils.grad_loss import grad_decorrelation_loss
 from CQA.config import LABELS
 from CQA.datasets import get_dataset, GenericDataset
 from CQA.datasets.utils import compute_imbalance
@@ -15,6 +17,13 @@ from CQA.utils.resnetcbm_utils import get_activations_and_targets
 from CQA.utils.args_utils import save_args
 from CQA.models.resnetcbm import RESNETCBM
 from sklearn.svm import LinearSVC
+
+
+def _clear_cached_fc_outs(backbone):
+    for i in range(1, len(getattr(backbone, 'fc_layers', [])) + 1):
+        attr = f'fc{i}_out'
+        if hasattr(backbone, attr):
+            delattr(backbone, attr)
 
 def train(args):
     # Get only the number of concepts, take the smallest ds
@@ -65,10 +74,27 @@ def train(args):
     optimizer = torch.optim.Adam(train_model.parameters(), lr=0.0001)
     best_loss = 1000000
     patience = 0
+    grad_lambda = float(getattr(args, 'grad_lambda', 0.0) or 0.0)
+    grad_history = {
+        "grad_lambda": grad_lambda,
+        "train_epochs": [], "train_total_loss": [], "train_bce_loss": [], "train_grad_loss": [], "train_grad_overlap": [],
+        "val_epochs": [], "val_total_loss": [], "val_bce_loss": [], "val_grad_loss": [], "val_grad_overlap": [],
+        "best_epoch": 0,
+    }
+    if grad_lambda > 0:
+        for module in train_model.backbone.modules():
+            if isinstance(module, torch.nn.ReLU):
+                module.inplace = False
+        val_grad_subset = torch.utils.data.Subset(val_data, range(min(64, len(val_data))))
+        grad_val_loader = torch.utils.data.DataLoader(
+            val_grad_subset, batch_size=args.grad_batch_size, shuffle=False, num_workers=2, pin_memory=True
+        )
     train_model.train()
     train_model.backbone.train()
     for e in range(args.n_epochs):
         train_loss = []
+        train_bce_losses = []
+        train_grad_losses = []
         for batch in tqdm(train_loader, desc=f'Epoch {e}'):
             imgs, concepts, labels = batch
             # Show the first image
@@ -89,11 +115,39 @@ def train(args):
             loss_m = loss_fn_m(outputs, concepts)
             for i in range(len(loss_s)):
                 loss_m += balancing_weight*loss_s[i](outputs, concepts)
+            train_bce_val = float(loss_m.item())
+            train_grad_val = 0.0
+            if grad_lambda > 0:
+                grad_imgs = imgs[:args.grad_batch_size]
+                train_model.backbone.eval()
+                try:
+                    grad_loss = grad_decorrelation_loss(
+                        images=grad_imgs,
+                        backbone=train_model.backbone,
+                        proj_layer=None,
+                        grad_lambda=grad_lambda,
+                        num_concepts_sample=args.grad_num_concepts,
+                        positive_only=not args.grad_allow_negative,
+                    )
+                finally:
+                    _clear_cached_fc_outs(train_model.backbone)
+                    train_model.backbone.train()
+                loss_m = loss_m + grad_loss
+                train_grad_val = float(grad_loss.item())
             #print(loss)
             train_loss.append(loss_m.item())
+            train_bce_losses.append(train_bce_val)
+            train_grad_losses.append(train_grad_val)
             loss_m.backward()
             optimizer.step()
-        train_loss = np.mean(train_loss)
+        train_loss = float(np.mean(train_loss))
+        train_bce_mean = float(np.mean(train_bce_losses))
+        train_grad_mean = float(np.mean(train_grad_losses))
+        grad_history["train_epochs"].append(int(e))
+        grad_history["train_total_loss"].append(train_loss)
+        grad_history["train_bce_loss"].append(train_bce_mean)
+        grad_history["train_grad_loss"].append(train_grad_mean)
+        grad_history["train_grad_overlap"].append(train_grad_mean / grad_lambda if grad_lambda > 0 else 0.0)
         
         if e % args.val_interval == 0:
             val_loss = []
@@ -105,12 +159,47 @@ def train(args):
                     outputs = train_model.backbone(imgs)
                     loss = loss_fn_m(outputs, concepts)
                     val_loss.append(loss.item())
-            val_loss = np.mean(val_loss)
+            val_bce_mean = float(np.mean(val_loss))
+            val_loss = val_bce_mean
+            val_grad_mean = 0.0
+            val_ov_mean = 0.0
+            if grad_lambda > 0:
+                val_grad_losses = []
+                train_model.backbone.eval()
+                try:
+                    for val_grad_imgs, _, _ in grad_val_loader:
+                        val_grad_losses.append(
+                            grad_decorrelation_loss(
+                                images=val_grad_imgs.to(args.device),
+                                backbone=train_model.backbone,
+                                proj_layer=None,
+                                grad_lambda=grad_lambda,
+                                num_concepts_sample=None,
+                                positive_only=not args.grad_allow_negative,
+                                create_graph=False,
+                            ).detach()
+                        )
+                finally:
+                    _clear_cached_fc_outs(train_model.backbone)
+                    train_model.backbone.train()
+                val_grad_mean = float(torch.stack(val_grad_losses).mean().item())
+                val_ov_mean = val_grad_mean / grad_lambda
+                val_loss = val_bce_mean + val_grad_mean
+                logger.info(
+                    f"Epoch {e:3d} | train: total={train_loss:.4f} (bce={train_bce_mean:.4f}, grad={train_grad_mean:.4f}) "
+                    f"| val: total={val_loss:.4f} (bce={val_bce_mean:.4f}, grad={val_grad_mean:.4f}, overlap={val_ov_mean:.4f})"
+                )
+            grad_history["val_epochs"].append(int(e))
+            grad_history["val_total_loss"].append(float(val_loss))
+            grad_history["val_bce_loss"].append(val_bce_mean)
+            grad_history["val_grad_loss"].append(val_grad_mean)
+            grad_history["val_grad_overlap"].append(val_ov_mean)
         
             if val_loss < best_loss:
                 best_loss = val_loss
                 torch.save(train_model.backbone.state_dict(), os.path.join(args.save_dir, f"best_backbone_{args.model}.pth"))
                 patience = 0
+                grad_history["best_epoch"] = int(e)
                 logger.info(f"Best model in epoch {e}")
             if patience > args.patience:
                 break
@@ -118,7 +207,9 @@ def train(args):
             log_train(e, args, train_loss=train_loss, val_loss=val_loss)
         else:
             log_train(e, args, train_loss=train_loss)
-            
+
+    with open(os.path.join(args.save_dir, "grad_history.json"), "w") as f:
+        json.dump(grad_history, f, indent=2)
     save_args(args)
     ''' #########################################
         ####        TRAIN LAST LAYER         ####
